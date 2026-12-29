@@ -52,9 +52,7 @@ pub fn load_config(path: PathBuf) -> &'static Config {
         }],
         layouts: vec!["en".to_string()],
         reconnect_delay: None,
-        weather: Some(WeatherConfig {
-            url: "wttr.in/Hamburg?format=%t".to_string(),
-        }),
+        weather: None,
         extended_media: None,
     };
 
