@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::{ffi, mem, ptr};
 use tokio::sync::broadcast;
-use x11::xlib::{XGetAtomName, XOpenDisplay, XkbAllocKeyboard, XkbGetNames, XkbGetState, _XDisplay, _XkbDesc, _XkbStateRec};
+use x11::xlib::{_XDisplay, _XkbDesc, _XkbStateRec, XGetAtomName, XOpenDisplay, XkbAllocKeyboard, XkbGetNames, XkbGetState};
 
 use crate::config::get_config;
 use crate::data_type::DataType;

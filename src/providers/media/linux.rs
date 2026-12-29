@@ -118,13 +118,7 @@ fn truncate_to_bytes(value: &str, max_bytes: usize) -> &str {
     &value[..boundary]
 }
 
-fn send_media_extended(
-    data_sender: &broadcast::Sender<Vec<u8>>,
-    total_time: u16,
-    position: u16,
-    status: u8,
-    artist: &str,
-) {
+fn send_media_extended(data_sender: &broadcast::Sender<Vec<u8>>, total_time: u16, position: u16, status: u8, artist: &str) {
     let artist = truncate_to_bytes(artist, 21);
 
     let mut data = vec![DataType::MediaExtended as u8];
@@ -230,8 +224,15 @@ impl Provider for MediaProvider {
 }
 
 fn get_time_info(player: &mpris::Player, metadata: &mpris::Metadata) -> (u16, u16) {
-    let total_time = metadata.length_in_microseconds().map(|us| (us / 1_000_000).min(65535) as u16).unwrap_or(0);
-    let position = player.get_position_in_microseconds().ok().map(|us| (us / 1_000_000).min(65535) as u16).unwrap_or(0);
+    let total_time = metadata
+        .length_in_microseconds()
+        .map(|us| (us / 1_000_000).min(65535) as u16)
+        .unwrap_or(0);
+    let position = player
+        .get_position_in_microseconds()
+        .ok()
+        .map(|us| (us / 1_000_000).min(65535) as u16)
+        .unwrap_or(0);
     (total_time, position)
 }
 

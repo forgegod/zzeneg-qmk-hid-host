@@ -1,6 +1,6 @@
-use tracing::info;
-use std::collections::HashSet;
 use hidapi::HidApi;
+use std::collections::HashSet;
+use tracing::info;
 
 pub fn print_unique_hid_devices() {
     let api = HidApi::new().unwrap();

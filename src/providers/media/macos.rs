@@ -1,6 +1,6 @@
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
-use std::process::Command;
 use tokio::sync::broadcast;
 
 use crate::data_type::DataType;
@@ -35,15 +35,10 @@ fn get_media_string() -> String {
           }
     "#;
 
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .output();
+    let output = Command::new("sh").arg("-c").arg(command).output();
 
     match output {
-        Ok(output) if output.status.success() => {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        }
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).trim().to_string(),
         _ => "".to_string(),
     }
 }
