@@ -1,49 +1,74 @@
 name: CI
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
-    branches: ['main']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      stage:
+        description: Build without the CI cache and stage artifacts after tests pass
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: stable
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x86_64
+          - runner: ubuntu-latest
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-aarch64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Build
-        run: cargo build --release --target x86_64-pc-windows-msvc
-
-      - name: Run tests
-        run: cargo test
-
-  build-ubuntu:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: ./install-build-deps.sh
 
-      - name: Build
-        run: cargo build --release --target x86_64-unknown-linux-gnu
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.stage }}
+        with:
+          key: ${{ matrix.platform }}
 
-      - name: Run tests
-        run: cargo test
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Preserve the console executable and build silent mode
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cp target/release/qmk-hid-host.exe dist/
+          cargo build --release --features silent --locked
+          cp target/release/qmk-hid-host.exe dist/qmk-hid-host.silent.exe
 
-  build-macos:
-    runs-on: macos-latest
+      - if: inputs.stage && runner.os != 'Windows'
+        run: cp target/release/qmk-hid-host dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.stage
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
 
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build
-        run: cargo build --release
-
-      - name: Run tests
-        run: cargo test
+      - if: ${{ !inputs.stage }}
+        run: cargo clippy --all-targets --locked
+      - if: ${{ !inputs.stage }}
+        run: cargo fmt --check
