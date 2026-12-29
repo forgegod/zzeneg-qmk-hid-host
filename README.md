@@ -17,7 +17,7 @@ Application is written in Rust which gives easy access to HID libraries, low-lev
 | Input layout | :heavy_check_mark: | :heavy_check_mark: (X11)        | :heavy_check_mark:           |
 | Media info   | :heavy_check_mark: | :heavy_check_mark: (MPRIS/D-Bus)[^linux-spotify] | :heavy_check_mark: (Spotify) |
 | Relay        | :heavy_check_mark: | :heavy_check_mark:              | :heavy_check_mark:           |
-| Weather      |  | :heavy_check_mark: | :heavy_check_mark: |
+| Weather      | :heavy_check_mark: | :heavy_check_mark:              | :heavy_check_mark:           |
 
 MacOS is partially supported, as I don't own any Apple devices, feel free to raise PRs.
 
@@ -96,7 +96,7 @@ Default configuration is set to [stront](https://github.com/zzeneg/stront). For 
   - `usage` and `usagePage` - optional, override only if `RAW_USAGE_ID` and `RAW_USAGE_PAGE` were redefined in firmware
 - `layouts` - list of supported keyboard layouts in two-letter format (app sends layout's index, not name)
 - `reconnectDelay` - delay between reconnecting attempts in milliseconds (optional, default is 5000)
-- `weather` - optional weather provider config for Linux and MacOS. The URL should return a temperature value, for example `wttr.in/Hamburg?format=%t`
+- `weather` - optional on Windows, Linux and macOS. Set `weather.url` to an `https://` or `http://` endpoint that returns a whole number in Celsius from -128 to 127, such as `+21°C`, `-3°C` or `0°C`. If you used a URL like `wttr.in/Hamburg?format=%t` in an older config, add `https://` at the start.
 
 #### Minimal config
 
@@ -107,10 +107,7 @@ Default configuration is set to [stront](https://github.com/zzeneg/stront). For 
       "productId": "0x0844"
     }
   ],
-  "layouts": ["en"],
-  "weather": {
-    "url": "wttr.in/Hamburg?format=%t"
-  }
+  "layouts": ["en"]
 }
 ```
 
@@ -128,6 +125,22 @@ qmk-hid-host -c $HOME/.config/qmk-hid-host/config.json
 1. Start `qmk-hid-host.exe`
 2. If needed, edit config and restart the app
 
+#### Weather (optional)
+
+Add a `weather` entry to `qmk-hid-host.json` alongside `devices` and `layouts`. Replace `Hamburg` with your city, then restart the app.
+
+```json
+{
+  "devices": [{ "productId": "0x0844" }],
+  "layouts": ["en"],
+  "weather": {
+    "url": "https://wttr.in/Hamburg?format=%t"
+  }
+}
+```
+
+Both Windows builds fetch the temperature directly without opening a console for requests. The host checks on connection and every 15 minutes while connected. It sends the first reading after each connection and then only changes. Requests time out after 10 seconds. Failed requests and invalid readings leave the last temperature unchanged.
+
 #### Silent mode
 
 When you verified that the application works with your keyboard, you can use `qmk-hid-host.silent.exe` instead (like add it to Startup). It does not have a console or logs, and can be killed only from Task Manager.
@@ -142,17 +155,13 @@ When you verified that the application works with your keyboard, you can use `qm
 
    [More info](https://get.vial.today/manual/linux-udev.html)
 
-2. Install runtime dependencies for the enabled providers:
-
-   ```sh
-   sudo pacman -S curl
-   ```
+2. Check the runtime requirements for the enabled providers.
 
    Linux media info uses D-Bus/MPRIS, so the active player must expose MPRIS metadata. Spotify works out of the box. Other players, like mpv, depend on how they publish metadata.
 
    The Linux media provider sends `_MEDIA_ARTIST` (0xAD), `_MEDIA_TITLE` (0xAE), and `_MEDIA_PLAYER_LINUX` (0xB0, 8 bytes space-padded compact text) on title changes. When `"extended_media": true` is set in config, it also sends `_MEDIA_EXTENDED` (0xB1) on play/pause/track-change events, containing: 2-byte total time (seconds, u16 LE), 2-byte current position (seconds, u16 LE), 1-byte playback status (0=stopped, 1=playing, 2=paused), 1-byte artist name length, and the artist name (up to 21 bytes).
 
-   Weather uses `curl` and the configured `weather.url`; the default expects a wttr.in response like `+29°C`.
+   To enable weather, set `weather.url` to a URL such as `https://wttr.in/Hamburg?format=%t`. No separate HTTP client is required.
 
 3. Reconnect keyboard
 4. Start `qmk-hid-host`, add it to autorun if needed
@@ -166,9 +175,13 @@ When you verified that the application works with your keyboard, you can use `qm
 3. Add your layouts or your local weather, for example:
 
    ```json
-   "layouts": ["ABC", "Russian"],
-   "weather": {
-     "url": "wttr.in/Hamburg?format=%t"
+   {
+     "devices": [{ "productId": "0x0844" }],
+     "layouts": ["ABC", "Russian"],
+     "weather": {
+       "url": "https://wttr.in/Hamburg?format=%t"
+     }
+   }
    ```
 
    if you don't know what layout are installed in you system, run qmk-hid-host with the layouts listed above, change lang and look at terminal output:

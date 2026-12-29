@@ -12,22 +12,12 @@ mod utils;
 use config::load_config;
 use keyboard::Keyboard;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-use providers::{_base::Provider, layout::LayoutProvider, relay::RelayProvider, time::TimeProvider, volume::VolumeProvider};
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 use providers::{
-    _base::Provider, layout::LayoutProvider, relay::RelayProvider, time::TimeProvider, volume::VolumeProvider, weather::WeatherProvider,
+    _base::Provider, layout::LayoutProvider, media::MediaProvider, relay::RelayProvider, time::TimeProvider, volume::VolumeProvider,
+    weather::WeatherProvider,
 };
-
 use tokio::sync::{broadcast, mpsc};
 use utils::print_hids::print_unique_hid_devices;
-
-#[cfg(not(target_os = "macos"))]
-use providers::media::MediaProvider;
-
-#[cfg(target_os = "macos")]
-use providers::media::MediaProvider;
 
 #[cfg(target_os = "macos")]
 use core_foundation_sys::runloop::CFRunLoopRun;
@@ -72,28 +62,13 @@ fn main() {
     run(host_to_device_sender, device_to_host_sender, is_connected_receiver);
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn get_providers(
-    host_to_device_sender: &broadcast::Sender<Vec<u8>>,
-    device_to_host_sender: &broadcast::Sender<Vec<u8>>,
-) -> Vec<Box<dyn Provider>> {
-    return vec![
-        TimeProvider::new(host_to_device_sender.clone()),
-        VolumeProvider::new(host_to_device_sender.clone()),
-        LayoutProvider::new(host_to_device_sender.clone()),
-        MediaProvider::new(host_to_device_sender.clone()),
-        RelayProvider::new(host_to_device_sender.clone(), device_to_host_sender.clone()),
-    ];
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn get_providers(
     host_to_device_sender: &broadcast::Sender<Vec<u8>>,
     device_to_host_sender: &broadcast::Sender<Vec<u8>>,
 ) -> Vec<Box<dyn Provider>> {
     #[cfg(target_os = "linux")]
     let media_provider = MediaProvider::new(host_to_device_sender.clone(), config::get_config().extended_media.unwrap_or(false));
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     let media_provider = MediaProvider::new(host_to_device_sender.clone());
 
     let mut providers: Vec<Box<dyn Provider>> = vec![
@@ -105,10 +80,14 @@ fn get_providers(
     ];
 
     if let Some(weather_config) = &config::get_config().weather {
-        providers.push(WeatherProvider::new(host_to_device_sender.clone(), weather_config.url.clone()));
+        if let Some(weather) = WeatherProvider::from_url(host_to_device_sender.clone(), &weather_config.url) {
+            providers.push(Box::new(weather));
+        } else {
+            tracing::error!("Weather disabled: weather.url must be an absolute http:// or https:// URL");
+        }
     }
 
-    return providers;
+    providers
 }
 
 #[cfg(not(target_os = "macos"))]
