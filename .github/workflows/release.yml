@@ -106,9 +106,15 @@ jobs:
             # --target has no effect if a previous run left the tag behind.
             existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/latest" \
               --jq '.[] | select(.ref == "refs/tags/latest") | .object.sha')
-            if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
-              echo "The existing latest tag points to a different revision" >&2
-              exit 1
+            if [[ -n "$existing" ]]; then
+              # A failed release lookup alone does not prove the tag is orphaned.
+              release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+                --jq '.[] | select(.tag_name == "latest") | .id')
+              if [[ -n "$release" ]]; then
+                echo "Refusing to delete a tag still attached to a release" >&2
+                exit 1
+              fi
+              gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest"
             fi
           fi
 
