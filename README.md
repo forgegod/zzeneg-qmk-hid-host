@@ -11,8 +11,10 @@ These commands run a script from `main` and install the rolling [`latest` releas
 **Windows x86_64** (PowerShell)
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 | iex"
 ```
+
+The execution policy override applies only to this PowerShell process. To preview a [downloaded script](docs/installation.md#options-and-upgrades) on Windows PowerShell 5.1, run `powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun`.
 
 **Linux x86_64 and macOS Intel or Apple silicon**
 

@@ -11,6 +11,13 @@ param(
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
+    foreach ($option in 'ADD_TO_STARTUP', 'DRY_RUN', 'UNINSTALL') {
+        $variable = "QMK_HID_HOST_$option"
+        $value = [Environment]::GetEnvironmentVariable($variable)
+        if ($value -and $value -notin '1','true','yes','0','false','no') {
+            throw "Invalid $variable value '$value'. Expected 1 or 0."
+        }
+    }
     $arch = $env:PROCESSOR_ARCHITEW6432
     if (!$arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or $arch -ne 'AMD64') {
@@ -32,25 +39,79 @@ param(
         # A custom bin directory might have been on PATH before installation.
         if ($Uninstall -and ![IO.File]::Exists($pathMarker)) { return }
         # Keep references such as %USERPROFILE% intact in expandable values.
-        $key = Get-Item -LiteralPath 'HKCU:\Environment'
-        $current = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-        $remaining = @($current -split ';' | Where-Object {
+        $location = 'HKCU:\Environment'
+        $key = Get-Item -LiteralPath $location
+        $current = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+        $entries = @($current -split ';' | Where-Object { $_ })
+        $remaining = @($entries | Where-Object {
             [Environment]::ExpandEnvironmentVariables($_.Trim('"')).TrimEnd('\') -ne $bin
         })
         if ($Uninstall) {
             $updated = $remaining -join ';'
-        } elseif ($remaining.Count -lt ($current -split ';').Count) {
+        } elseif ($remaining.Count -lt $entries.Count) {
             return
         } else {
-            $updated = if ($current) { "$current;$bin" } else { $bin }
+            $updated = ($entries + $bin) -join ';'
             if (![IO.File]::Exists($pathMarker)) {
                 [IO.File]::Open($pathMarker, 'CreateNew').Dispose()
             }
         }
-        if ($updated -cne $current) {
-            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Value $updated
+        if (!$updated -and $null -ne $current) {
+            Remove-ItemProperty -LiteralPath $location -Name Path
+        } elseif ($updated -and $updated -cne $current) {
+            $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+            if ($null -ne $current -and !$updated.Contains('%')) {
+                $kind = $key.GetValueKind('Path')
+            }
+            Set-ItemProperty -LiteralPath $location -Name Path -Value $updated -Type $kind
         }
         if ($Uninstall) { [IO.File]::Delete($pathMarker) }
+    }
+
+    function Install-Programs {
+        # Stage on the destination volume so each replacement can keep a backup.
+        $stage = Join-Path $bin ([guid]::NewGuid().ToString())
+        [void][IO.Directory]::CreateDirectory($stage)
+        $swapped = @()
+        $keepBackup = $false
+        try {
+            foreach ($name in $programs) {
+                $target = Join-Path $bin $name
+                if ([IO.File]::Exists($target)) {
+                    [IO.File]::Open($target, 'Open', 'Write', 'Read').Dispose()
+                }
+                [IO.File]::Copy((Join-Path $payload $name), (Join-Path $stage $name))
+            }
+            foreach ($name in $programs) {
+                $target = Join-Path $bin $name
+                $source = Join-Path $stage $name
+                if ([IO.File]::Exists($target)) {
+                    [IO.File]::Replace($source, $target, "$source.bak")
+                } else {
+                    [IO.File]::Move($source, $target)
+                }
+                $swapped += $name
+            }
+        } catch {
+            $reason = $_.Exception.Message
+            try {
+                foreach ($name in $swapped) {
+                    $target = Join-Path $bin $name
+                    $backup = Join-Path $stage "$name.bak"
+                    if ([IO.File]::Exists($backup)) {
+                        [IO.File]::Replace($backup, $target, "$backup.failed")
+                    } else {
+                        [IO.File]::Delete($target)
+                    }
+                }
+            } catch {
+                $keepBackup = $true
+                throw "Stop qmk-hid-host. Rollback failed. Recover backups in $stage. $_"
+            }
+            throw "Stop running qmk-hid-host and qmk-hid-host.silent.exe before retrying. $reason"
+        } finally {
+            if (!$keepBackup) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        }
     }
 
     if ($Uninstall) {
@@ -86,6 +147,9 @@ param(
             if ($source.IsFile) {
                 [IO.File]::Copy($source.LocalPath, $target)
             } elseif ($source.Scheme -in 'http','https') {
+                if ($PSVersionTable.PSVersion.Major -eq 5) {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                }
                 Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile $target
             } else {
                 throw 'Expected an HTTPS, HTTP or file URL.'
@@ -114,9 +178,7 @@ param(
         if (![IO.File]::Exists($config)) {
             [IO.File]::Copy((Join-Path $payload 'qmk-hid-host.json'), $config, $false)
         }
-        foreach ($name in $programs) {
-            [IO.File]::Copy((Join-Path $payload $name), (Join-Path $bin $name), $true)
-        }
+        Install-Programs
         Update-UserPath
         if ($AddToStartup) {
             [void][IO.Directory]::CreateDirectory($startup)

@@ -3,7 +3,12 @@ set -eu
 
 script=$(dirname "$0")/install.sh
 sh -n "$script"
-if command -v shellcheck >/dev/null 2>&1; then shellcheck "$script" "$0"; fi
+if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "$script" "$0"
+elif [ "${REQUIRE_SHELLCHECK:-0}" = 1 ]; then
+    echo 'ShellCheck is required but missing' >&2
+    exit 1
+fi
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/qmk-smoke.XXXXXXXX")
 trap 'rm -rf "$root"' EXIT
@@ -61,7 +66,7 @@ grep -F 'Unsupported platform' "$root/log"
 TEST_OS=FreeBSD reject --dry-run
 grep -F 'Unsupported platform' "$root/log"
 reject --version v9.9.9
-printf '%s  %s\n' "$digest" "$archive" > "$manifest"
+printf '%s  %s\r\n' "$digest" "$archive" > "$manifest"
 sh < "$script" > "$root/log"
 grep -F 'TAG+="uaccess"' "$root/log"
 grep -F 'ExecStart=' "$root/log"

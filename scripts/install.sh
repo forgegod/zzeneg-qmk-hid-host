@@ -18,7 +18,7 @@ verify() {
     expected=$(awk -v file="$archive" '
         { sub(/\r$/, "") }
         $2 == file {
-            if (length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/ || $0 != $1 "  " file) exit 1
+            if (length($1) != 64 || $1 !~ /^[0-9a-fA-F]+$/ || $0 != $1 "  " file) exit 1
             hash = tolower($1)
             count++
         }
@@ -128,14 +128,21 @@ main() {
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/qmk-hid-host.XXXXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
+    protocols='=https'
+    case $base in
+        http://*) protocols='=http' ;;
+        file://*) protocols='=file' ;;
+    esac
     for file in SHA256SUMS.txt "$archive"; do
-        curl -q -fsSL --globoff --proto '=https,http,file' --proto-redir '=https,http' \
+        curl -q -fsSL --globoff --proto "$protocols" --proto-redir '=https' \
             -o "$tmp/$file" -- "$url/$file"
     done
     verify
     tar -xzf "$tmp/$archive" -C "$tmp" qmk-hid-host qmk-hid-host.json
     for file in qmk-hid-host qmk-hid-host.json; do
-        [ -f "$tmp/$file" ] && [ ! -L "$tmp/$file" ] || fail "Invalid archive member: $file"
+        if [ ! -f "$tmp/$file" ] || [ -L "$tmp/$file" ]; then
+            fail "Invalid archive member: $file"
+        fi
     done
     mkdir -p "$dir" "$config_dir"
     if [ ! -e "$config" ] && [ ! -L "$config" ]; then

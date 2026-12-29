@@ -9,8 +9,10 @@ The one-liners execute the installer from `main` and fetch the rolling prereleas
 **Windows PowerShell**
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 | iex"
 ```
+
+Windows PowerShell 5.1 can block local scripts and script modules under the Restricted execution policy. The examples use `-ExecutionPolicy Bypass` for that process only. Your saved policy stays unchanged.
 
 **Linux and macOS** with `curl`, `tar` and either `sha256sum` or `shasum`
 
@@ -34,7 +36,7 @@ To review the script first, download it, read it, then preview the install. A dr
 ```powershell
 Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 -OutFile install.ps1
 Get-Content .\install.ps1
-.\install.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun
 ```
 
 ```sh
@@ -54,7 +56,7 @@ sh install.sh --dry-run
 
 Use `1` or `0` for switches. Flags override environment defaults. When piping, set variables for the interpreter, for example `curl -fsSL https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.sh | QMK_HID_HOST_DRY_RUN=1 sh`. In PowerShell, set `$env:QMK_HID_HOST_DRY_RUN = '1'` before the one-liner and run `Remove-Item Env:QMK_HID_HOST_DRY_RUN` afterward.
 
-Stop the running host before upgrading. Repeat the one-liner or use `.\install.ps1 -Version v1.2.3` or `sh install.sh --version v1.2.3` with an actual [release tag](https://github.com/forgegod/zzeneg-qmk-hid-host/releases). Repeat any custom directory option and restart the host. A version pin selects the binaries. To pin the script too, replace `main` in its URL with a tag containing the script.
+Stop the running host before upgrading. Repeat the one-liner or use `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version v1.2.3` or `sh install.sh --version v1.2.3` with an actual [release tag](https://github.com/forgegod/zzeneg-qmk-hid-host/releases). Repeat any custom directory option and restart the host. A version pin selects the binaries. To pin the script too, replace `main` in its URL with a tag containing the script.
 
 For offline testing, mirror the release as `<base>/<tag>/SHA256SUMS.txt` and `<base>/<tag>/<archive>`. Use a file URL such as `file:///C:/fixtures` or `file:///tmp/fixtures` as the base. Both files come from that source, so only use a trusted mirror.
 
@@ -94,7 +96,11 @@ In a new empty directory, download `SHA256SUMS.txt` and **one** archive from the
         result=$(shasum -a 256 < "$file")
     fi
     awk -v file="$file" -v hash="${result%% *}" '
-        $2 == file { count++; if ($0 != hash "  " file) exit 1 }
+        { sub(/\r$/, "") }
+        $2 == file {
+            count++
+            if (length($1) != 64 || $1 !~ /^[0-9a-fA-F]+$/ || $0 != hash "  " file) exit 1
+        }
         END { if (count != 1) exit 1 }
     ' SHA256SUMS.txt || { echo "Checksum verification failed" >&2; exit 1; }
     mkdir verified-host
@@ -165,7 +171,7 @@ Check the keyboard display and logs. Press Ctrl+C before starting another copy. 
 
 ## Start at login
 
-**Windows** — after testing, run the [downloaded script](#options-and-upgrades) with `.\install.ps1 -AddToStartup`. This reinstalls the selected release, so repeat any version and directory options. It creates `qmk-hid-host.lnk` in `shell:startup` pointing to `qmk-hid-host.silent.exe` with `-c` and your configuration. To set this up manually, create the same shortcut with the full executable and config paths. The silent build has no console. Stop it in Task Manager.
+**Windows** — after testing, run the [downloaded script](#options-and-upgrades) with `powershell -ExecutionPolicy Bypass -File .\install.ps1 -AddToStartup`. This reinstalls the selected release, so repeat any version and directory options. It creates `qmk-hid-host.lnk` in `shell:startup` pointing to `qmk-hid-host.silent.exe` with `-c` and your configuration. To set this up manually, create the same shortcut with the full executable and config paths. The silent build has no console. Stop it in Task Manager.
 
 **Linux with systemd** — create `~/.config/systemd/user/` if needed and save this as `qmk-hid-host.service` there. Adjust the first path if necessary.
 
@@ -225,7 +231,7 @@ Stop the host and disable any login setup you enabled.
 Use the [downloaded installer](#options-and-upgrades), repeating any custom `-InstallDir` or `--dir`.
 
 ```powershell
-.\install.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 ```
 
 ```sh
@@ -236,4 +242,15 @@ Removal works offline and leaves your config in place. Windows also removes the 
 
 ## Offline installer checks
 
-From the repository root, run `sh scripts/smoke-install.sh` on Unix and `pwsh -NoProfile -File .\scripts\smoke-install.ps1` on Windows. The tests generate temporary release archives, exercise install and removal, and reject bad checksums. The shell check includes ShellCheck when available. The Windows test substitutes an in-memory User PATH and creates the shortcut in a disposable profile directory.
+The [installer workflow](../.github/workflows/installers.yml) requires ShellCheck on Linux and tests both Windows PowerShell 5.1 and PowerShell 7. Run the same checks from the repository root on the corresponding platform.
+
+```sh
+REQUIRE_SHELLCHECK=1 sh scripts/smoke-install.sh
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke-install.ps1
+pwsh -NoProfile -File .\scripts\smoke-install.ps1
+```
+
+The tests generate temporary release archives, exercise install and removal, and reject bad checksums. The Windows test uses an in-memory User PATH, creates the shortcut in a disposable profile directory and checks that a locked silent executable leaves both installed versions intact.
