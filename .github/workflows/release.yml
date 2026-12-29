@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  # Dispatch on a version tag for a release or on main to refresh latest.
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release ref and Cargo.toml version
+        shell: python
+        run: |
+          import os
+          import re
+          import tomllib
+
+          ref = os.environ["GITHUB_REF"]
+          if ref != "refs/heads/main":
+              with open("Cargo.toml", "rb") as manifest:
+                  version = tomllib.load(manifest)["package"]["version"]
+              if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or ref != f"refs/tags/v{version}":
+                  raise SystemExit(f"Expected tag v{version} or branch main, got {ref}")
+
+  build:
+    needs: validate
+    uses: ./.github/workflows/test.yml
+    with:
+      stage: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: publish-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: builds
+
+      - name: Package native binaries with fixed archive metadata
+        shell: bash
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          windows=(builds/windows-x86_64/qmk-hid-host{.exe,.silent.exe,.json})
+          chmod 644 "${windows[@]}"
+          touch -t 198001010000 "${windows[@]}"
+          zip -Xj qmk-hid-host-windows-x86_64.zip "${windows[@]}"
+
+          for platform in linux-x86_64 macos-aarch64 macos-x86_64; do
+            dir="builds/$platform"
+            chmod 755 "$dir/qmk-hid-host"
+            chmod 644 "$dir/qmk-hid-host.json"
+            tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
+              -C "$dir" -cf - qmk-hid-host qmk-hid-host.json |
+              gzip -n > "qmk-hid-host-$platform.tar.gz"
+          done
+
+      - name: Verify checksums and publish all assets together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archives=(
+            qmk-hid-host-linux-x86_64.tar.gz
+            qmk-hid-host-macos-aarch64.tar.gz
+            qmk-hid-host-macos-x86_64.tar.gz
+            qmk-hid-host-windows-x86_64.zip
+          )
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+
+          # Reject stale runs before replacing a newer rolling build.
+          current=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "Release ref has moved since this build started" >&2
+            exit 1
+          fi
+
+          tag="$GITHUB_REF_NAME"
+          options=(--verify-tag)
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag=latest
+            options=(--prerelease --latest=false --target "$GITHUB_SHA")
+            if prerelease=$(gh release view latest --json isPrerelease --jq .isPrerelease); then
+              if [[ "$prerelease" != true ]]; then
+                echo "Refusing to replace a stable release named latest" >&2
+                exit 1
+              fi
+              gh release delete latest --yes --cleanup-tag
+            fi
+            # --target has no effect if a previous run left the tag behind.
+            existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/latest" \
+              --jq '.[] | select(.ref == "refs/tags/latest") | .object.sha')
+            if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+              echo "The existing latest tag points to a different revision" >&2
+              exit 1
+            fi
+          fi
+
+          gh release create "$tag" "${options[@]}" \
+            --notes 'Verify the archive against SHA256SUMS.txt before extracting. These binaries are unsigned. Windows SmartScreen or macOS Gatekeeper may prompt or block launch.' \
+            SHA256SUMS.txt "${archives[@]}"
