@@ -2,7 +2,34 @@
 
 Host component for communicating with QMK keyboards using Raw HID feature.
 
-Requires support on keyboard side, currently is supported by [stront](https://github.com/zzeneg/stront).
+Your keyboard firmware must support the host's HID messages. Examples include [stront](https://github.com/zzeneg/stront) and compatible ZMK builds such as `keebart-zmk-config`.
+
+## Installation
+
+These commands run a script from `main` and install the rolling [`latest` release](https://github.com/forgegod/zzeneg-qmk-hid-host/releases/tag/latest) for your user. The scripts check the archive against `SHA256SUMS.txt` before extracting it. Prefer to inspect the script or verify the download yourself? See [installation options](docs/installation.md).
+
+**Windows x86_64** (PowerShell)
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.ps1 | iex"
+```
+
+**Linux x86_64 and macOS Intel or Apple silicon**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/forgegod/zzeneg-qmk-hid-host/main/scripts/install.sh | sh
+```
+
+1. On Windows, sign out and back in to pick up the new PATH. On Linux and macOS, run `export PATH="$HOME/.local/bin:$PATH"` if necessary.
+2. Connect your keyboard over USB and run `qmk-hid-host -p`. On Linux, follow the [udev instructions](docs/installation.md#linux-device-access) with your own VID and PID.
+3. Edit the installed `qmk-hid-host.json` using the [configuration examples](#configuration). Test in a terminal before enabling [login startup](docs/installation.md#start-at-login).
+
+| Platform | Command to run with your installed config |
+| --- | --- |
+| Windows PowerShell | `qmk-hid-host -c "$env:APPDATA\qmk-hid-host\qmk-hid-host.json"` |
+| Linux or macOS | `qmk-hid-host -c "$HOME/.config/qmk-hid-host/qmk-hid-host.json"` |
+
+To upgrade, stop the host and repeat the install command. Existing settings are preserved. See the [installation guide](docs/installation.md) for version pins, [manual verification](docs/installation.md#manual-installation), [troubleshooting](docs/installation.md#troubleshooting) and [removal](docs/installation.md#uninstall).
 
 ## Architecture
 
@@ -82,125 +109,39 @@ void raw_hid_receive_kb(uint8_t *data, uint8_t length) {
 }
 ```
 
-## How to run it
+## Configuration
 
-All files are available in [latest release](https://github.com/zzeneg/qmk-hid-host/releases/tag/latest).
+Use `-c` (or `--config`) as shown above. Without it the host reads or creates `qmk-hid-host.json` in the current working directory. Restart after editing.
 
-### Configuration
-
-Default configuration is set to [stront](https://github.com/zzeneg/stront). For other keyboards you need to modify the configuration file (`qmk-hid-host.json`).
-
-- `devices` section contains a list of keyboards
-  - `productId` - `pid` from your keyboard's `info.json`. You can get it by running `qmk-hid-host -p`
-  - `name` - keyboard's name (optional, visible only in logs)
-  - `usage` and `usagePage` - optional, override only if `RAW_USAGE_ID` and `RAW_USAGE_PAGE` were redefined in firmware
-- `layouts` - list of supported keyboard layouts in two-letter format (app sends layout's index, not name)
-- `reconnectDelay` - delay between reconnecting attempts in milliseconds (optional, default is 5000)
-- `weather` - optional on Windows, Linux and macOS. Set `weather.url` to an `https://` or `http://` endpoint that returns a whole number in Celsius from -128 to 127, such as `+21°C`, `-3°C` or `0°C`. If you used a URL like `wttr.in/Hamburg?format=%t` in an older config, add `https://` at the start.
-
-#### Minimal config
+**ZMK** example for a compatible `keebart-zmk-config` build reporting PID `0x615e`
 
 ```json
 {
-  "devices": [
-    {
-      "productId": "0x0844"
-    }
-  ],
+  "devices": [{ "name": "Keebart", "productId": "0x615e" }],
+  "layouts": ["en"],
+  "weather": { "url": "https://wttr.in/Hamburg?format=%t&m" }
+}
+```
+
+**QMK** example for stront, the default keyboard
+
+```json
+{
+  "devices": [{ "name": "stront", "productId": "0x0844" }],
   "layouts": ["en"]
 }
 ```
 
-Configuration is read from file `qmk-hid-host.json` in the current working directory. If it is not found, then the default configuration is written to this file.
-You can specify a different location for the configuration file by using `--config (-c)` command line option. For example:
+- Use the `productId` printed by `qmk-hid-host -p` for each entry in `devices`. The optional `name` appears in logs. Set `usage` and `usagePage` only for firmware with custom Raw HID values.
+- Order `layouts` as your firmware expects. The host sends the index. On macOS use input source names such as `"ABC"` and `"Russian"` from the console log.
+- The optional `reconnectDelay` is in milliseconds and defaults to 5000.
+- Weather is optional. Use a direct URL like `https://wttr.in/<city>?format=%t&m` for metric units. Redirects are disabled. See [weather setup](docs/installation.md#weather) for accepted responses.
 
-```
-qmk-hid-host -c $HOME/.config/qmk-hid-host/config.json
-```
+### Linux media
 
-### Windows
+Linux media info uses D-Bus/MPRIS, so the active player must expose MPRIS metadata. Spotify works out of the box. Other players, like mpv, depend on how they publish metadata.
 
-#### Manual/Debug mode
-
-1. Start `qmk-hid-host.exe`
-2. If needed, edit config and restart the app
-
-#### Weather (optional)
-
-Add a `weather` entry to `qmk-hid-host.json` alongside `devices` and `layouts`. Replace `Hamburg` with your city, then restart the app.
-
-```json
-{
-  "devices": [{ "productId": "0x0844" }],
-  "layouts": ["en"],
-  "weather": {
-    "url": "https://wttr.in/Hamburg?format=%t"
-  }
-}
-```
-
-Both Windows builds fetch the temperature directly without opening a console for requests. The host checks on connection and every 15 minutes while connected. It sends the first reading after each connection and then only changes. Requests time out after 10 seconds. Failed requests and invalid readings leave the last temperature unchanged.
-
-#### Silent mode
-
-When you verified that the application works with your keyboard, you can use `qmk-hid-host.silent.exe` instead (like add it to Startup). It does not have a console or logs, and can be killed only from Task Manager.
-
-### Linux
-
-1. Update `udev` rules by running script (remember to update `idVendor` and `idProduct` to your values first):
-
-   ```sh
-   sudo sh -c 'echo "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"feed\", ATTRS{idProduct}==\"0844\", MODE=\"0666\"" > /etc/udev/rules.d/99-qmkhidhost.rules'
-   ```
-
-   [More info](https://get.vial.today/manual/linux-udev.html)
-
-2. Check the runtime requirements for the enabled providers.
-
-   Linux media info uses D-Bus/MPRIS, so the active player must expose MPRIS metadata. Spotify works out of the box. Other players, like mpv, depend on how they publish metadata.
-
-   The Linux media provider sends `_MEDIA_ARTIST` (0xAD), `_MEDIA_TITLE` (0xAE), and `_MEDIA_PLAYER_LINUX` (0xB0, 8 bytes space-padded compact text) on title changes. When `"extended_media": true` is set in config, it also sends `_MEDIA_EXTENDED` (0xB1) on play/pause/track-change events, containing: 2-byte total time (seconds, u16 LE), 2-byte current position (seconds, u16 LE), 1-byte playback status (0=stopped, 1=playing, 2=paused), 1-byte artist name length, and the artist name (up to 21 bytes).
-
-   To enable weather, set `weather.url` to a URL such as `https://wttr.in/Hamburg?format=%t`. No separate HTTP client is required.
-
-3. Reconnect keyboard
-4. Start `qmk-hid-host`, add it to autorun if needed
-
-### MacOS
-> [!NOTE]
-> To configure the weather, you need to replace your `Hamburg` with your city (example: Cairo); here is its respective repository to see more configurations: [chubin/wttr.in](https://github.com/chubin/wttr.in) - ⛅ The right way to check the weather
-
-1. Download `qmk-hid-host`
-2. Modify `qmk-hid-host.json`
-3. Add your layouts or your local weather, for example:
-
-   ```json
-   {
-     "devices": [{ "productId": "0x0844" }],
-     "layouts": ["ABC", "Russian"],
-     "weather": {
-       "url": "https://wttr.in/Hamburg?format=%t"
-     }
-   }
-   ```
-
-   if you don't know what layout are installed in you system, run qmk-hid-host with the layouts listed above, change lang and look at terminal output:
-
-   ```
-   INFO qmk_hid_host::providers::layout::macos: new layout: 'ABC', layout list: ["ABC", "Russian"]
-   INFO qmk_hid_host::providers::layout::macos: new layout: 'Russian', layout list: ["ABC", "Russian"]
-   ```
-
-   "new layout:" is what you need
-
-4. start `qmk-hid-host` from directory where your `qmk-hid-host.json` is located
-
-   Note: macOS, by default, may not locate your configuration file correctly. It's recommended to start `qmk-hid-host` with the configuration file path explicitly specified, for example:
-   `./qmk-hid-host -c ~/Downloads/macos/qmk-hid-host.json`
-
-5. If you `qmk-hid-host` stuck at `Waiting for keyboard...` there are two common mistakes:
-   1. You're wrong with productId in your config. Check `qmk-hid-host -p`
-   2. Close Vial app and try again
+The Linux media provider sends `_MEDIA_ARTIST` (0xAD), `_MEDIA_TITLE` (0xAE), and `_MEDIA_PLAYER_LINUX` (0xB0, 8 bytes space-padded compact text) on title changes. When `"extendedMedia": true` is set in config, it also sends `_MEDIA_EXTENDED` (0xB1) on play/pause/track-change events, containing: 2-byte total time (seconds, u16 LE), 2-byte current position (seconds, u16 LE), 1-byte playback status (0=stopped, 1=playing, 2=paused), 1-byte artist name length, and the artist name (up to 21 bytes).
 
 ## Development
 
